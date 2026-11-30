@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 构建产物
+build/
+dist/
+*.spec
+
+# 本地数据与发布物（exe 通过 GitHub Releases 分发，不入库）
+data/
+release/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE
+.vscode/
+.idea/
