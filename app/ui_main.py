@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
@@ -19,7 +19,7 @@ from . import autostart, db, excel_io, holiday, lunar_util, theme
 from lunar_python import Solar as _Solar
 from .dialogs import (
     DateJumpDialog, ScheduleDialog, SpecialDialog, SpecialsManagerDialog,
-    YearMonthPopup, confirm_msg, info_msg, warn_msg,
+    YearMonthPopup, arrow_icon, confirm_msg, info_msg, warn_msg,
 )
 
 APP_VERSION = "v1.2.0"
@@ -73,7 +73,7 @@ class ScheduleRow(QFrame):
         lay.addWidget(t)
         rt = sched.get("repeat_type")
         if rt in self.REPEAT_TAG:
-            tag = QLabel(f"⟳{self.REPEAT_TAG[rt]}")
+            tag = QLabel(self.REPEAT_TAG[rt])  # ⟳ 字形部分系统缺字体，改纯文字
             tag.setObjectName("muted")
             tag.setStyleSheet("font-size:11px;")
             lay.addWidget(tag)
@@ -356,10 +356,14 @@ class CalendarPage(QWidget):
         self.jump_btn.clicked.connect(self._open_jump_dialog)
         top.addWidget(self.jump_btn)
         top.addStretch(1)
-        self.prev_btn = QPushButton("◀")
+        self.prev_btn = QPushButton()
         self.prev_btn.setFixedWidth(26)
-        self.next_btn = QPushButton("▶")
+        self.prev_btn.setIcon(arrow_icon("left"))
+        self.prev_btn.setIconSize(QSize(12, 12))
+        self.next_btn = QPushButton()
         self.next_btn.setFixedWidth(26)
+        self.next_btn.setIcon(arrow_icon("right"))
+        self.next_btn.setIconSize(QSize(12, 12))
         self.title_lbl = ClickableLabel()
         self.title_lbl.setObjectName("appTitle")
         self.title_lbl.setAlignment(Qt.AlignCenter)
@@ -505,7 +509,7 @@ class CalendarPage(QWidget):
                     marks.append("🎂" if sp["type"] == "birthday" else "❤️")
             n = len(month_scheds.get(d_s, []))
             if n:
-                marks.append(f"●{n}")
+                marks.append(f"•{n}")  # ● 与 ◀ 同几何形状区块，存在缺字形风险，换 •
             if rest:
                 marks.insert(0, '<span style="color:#e53935;font-weight:700;">休</span>')
             cell.mlbl.setText(" ".join(marks))
@@ -859,7 +863,7 @@ class MainPanel(QWidget):
         new_btn = QPushButton("＋ 新建日程")
         new_btn.setObjectName("primary")
         new_btn.clicked.connect(lambda *_: self.shell.new_schedule())
-        collapse_btn = QPushButton("收起 ✕")
+        collapse_btn = QPushButton("收起 ×")
         collapse_btn.clicked.connect(lambda *_: self.shell.collapse_panel())
         head.addWidget(new_btn)
         head.addWidget(collapse_btn)

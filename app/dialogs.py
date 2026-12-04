@@ -2,18 +2,30 @@
 """对话框：新建/编辑日程、特殊日子（生日/纪念日）管理。"""
 import datetime
 
-from PySide6.QtCore import Qt, QDate
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QSize, Qt, QDate
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit, QDateEdit,
-    QPlainTextEdit, QComboBox, QSpinBox, QCheckBox, QPushButton, QLabel,
-    QListWidget, QListWidgetItem, QMessageBox, QWidget,
+    QApplication, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
+    QDateEdit, QPlainTextEdit, QComboBox, QSpinBox, QCheckBox, QPushButton,
+    QLabel, QListWidget, QListWidgetItem, QMessageBox, QStyle, QWidget,
 )
 
 from . import db
 from .excel_io import parse_time_text
 
 REPEAT_LABELS = [("none", "不重复"), ("daily", "每天循环"), ("weekly", "每周循环"), ("monthly", "每月循环"), ("yearly", "每年循环")]
+
+
+def arrow_icon(direction: str) -> QIcon:
+    """系统原生箭头图标。
+
+    文字箭头 ◀/▶（几何形状区）在 Microsoft YaHei UI 字体下缺字形会渲染成空白，
+    改用 QStyle 标准图标保证任何系统都可见。direction: "left" / "right"。
+    """
+    style = QApplication.style()
+    pm = (QStyle.StandardPixmap.SP_ArrowLeft if direction == "left"
+          else QStyle.StandardPixmap.SP_ArrowRight)
+    return style.standardIcon(pm)
 
 
 def _make_box(parent, icon, title, text) -> QMessageBox:
@@ -233,13 +245,17 @@ class YearMonthPopup(QDialog):
         v.setSpacing(6)
         head = QHBoxLayout()
         head.setSpacing(4)
-        self.y_prev = QPushButton("◀")
+        self.y_prev = QPushButton()
         self.y_prev.setFixedWidth(28)
+        self.y_prev.setIcon(arrow_icon("left"))
+        self.y_prev.setIconSize(QSize(12, 12))
         self.year_lbl = QLabel(f"{year} 年")
         self.year_lbl.setObjectName("appTitle")
         self.year_lbl.setAlignment(Qt.AlignCenter)
-        self.y_next = QPushButton("▶")
+        self.y_next = QPushButton()
         self.y_next.setFixedWidth(28)
+        self.y_next.setIcon(arrow_icon("right"))
+        self.y_next.setIconSize(QSize(12, 12))
         head.addWidget(self.y_prev)
         head.addStretch(1)
         head.addWidget(self.year_lbl)
