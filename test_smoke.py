@@ -211,6 +211,25 @@ assert any(s["content"].startswith("每日站会") for s in db.schedules_on("202
 
 print("[OK] 每天循环/自由时间输入/多行内容 回归通过")
 
+# ---- 回归：跳转至对话框 + 年月弹窗 ----
+from app.dialogs import DateJumpDialog, YearMonthPopup
+
+d5 = DateJumpDialog(shell.panel)
+d5.date_edit.setDate(QDate(2000, 1, 15))
+d5._save()
+assert d5._result == datetime.date(2000, 1, 15), d5._result
+ym = YearMonthPopup(shell.panel, 2026, 12)
+assert ym.list.count() == 12
+assert ym.year_lbl.text() == "2026 年"
+ym._change_year(-26)
+assert ym.year_lbl.text() == "2000 年"
+ym._choose(ym.list.item(0))   # 左键选择 2000年1月
+assert ym.selected == (2000, 1), ym.selected
+cal = shell.panel.pages[3]
+cal.goto_date(datetime.date(2000, 1, 15))   # 跳到 2000 年（节假日数据之外的年份也要不崩）
+cal.goto_date(datetime.date.today())
+print("[OK] 跳转至/年月列表 回归通过")
+
 QTimer.singleShot(2000, app.quit)
 app.exec()
 print("[OK] UI 冒烟测试通过")

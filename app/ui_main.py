@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """主 UI：贴边窄条 + 悬浮滑出/单击钉住的主面板（今日/本周/本月/日历/更多）。"""
+import calendar
 import datetime
 import os
 import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
@@ -17,11 +18,11 @@ from PySide6.QtWidgets import (
 from . import autostart, db, excel_io, holiday, lunar_util, theme
 from lunar_python import Solar as _Solar
 from .dialogs import (
-    ScheduleDialog, SpecialDialog, SpecialsManagerDialog,
-    confirm_msg, info_msg, warn_msg,
+    DateJumpDialog, ScheduleDialog, SpecialDialog, SpecialsManagerDialog,
+    YearMonthPopup, confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.1.0"
+APP_VERSION = "v1.2.0"
 
 
 def resource_path(rel: str) -> str:
@@ -288,6 +289,17 @@ class MonthPage(_RangePage):
             self.body_layout.addWidget(empty)
 
 
+class ClickableLabel(QLabel):
+    """可左键点击的 QLabel（用于年月标题）。"""
+
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 class DayCell(QFrame):
     def __init__(self, page, d: datetime.date):
         super().__init__()
@@ -338,16 +350,26 @@ class CalendarPage(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
         top = QHBoxLayout()
+        top.setSpacing(4)
+        self.jump_btn = QPushButton("跳转至")
+        self.jump_btn.setToolTip("跳转到指定年月日（1900~2100）")
+        self.jump_btn.clicked.connect(self._open_jump_dialog)
+        top.addWidget(self.jump_btn)
+        top.addStretch(1)
         self.prev_btn = QPushButton("◀")
-        self.prev_btn.setFixedWidth(36)
+        self.prev_btn.setFixedWidth(26)
         self.next_btn = QPushButton("▶")
-        self.next_btn.setFixedWidth(36)
-        self.title_lbl = QLabel()
+        self.next_btn.setFixedWidth(26)
+        self.title_lbl = ClickableLabel()
         self.title_lbl.setObjectName("appTitle")
         self.title_lbl.setAlignment(Qt.AlignCenter)
+        self.title_lbl.setCursor(Qt.PointingHandCursor)
+        self.title_lbl.setToolTip("点击选择年月")
+        self.title_lbl.clicked.connect(self._open_year_month)
         top.addWidget(self.prev_btn)
-        top.addWidget(self.title_lbl, 1)
+        top.addWidget(self.title_lbl)
         top.addWidget(self.next_btn)
+        top.addStretch(1)
         self.today_btn = QPushButton("跳转今日")
         self.today_btn.setToolTip("回到当前月份并选中今天")
         self.today_btn.clicked.connect(lambda *_: self.goto_date(datetime.date.today()))
@@ -396,6 +418,23 @@ class CalendarPage(QWidget):
         self.view = d.replace(day=1)
         self.sel_date = d
         self.refresh()
+
+    def _open_jump_dialog(self):
+        dlg = DateJumpDialog(self.shell.panel, initial=self.sel_date)
+        if dlg.exec() and dlg._result:
+            self.goto_date(dlg._result)
+
+    def _open_year_month(self):
+        pop = YearMonthPopup(self.shell.panel, self.view.year, self.view.month)
+        pos = self.title_lbl.mapToGlobal(QPoint(0, self.title_lbl.height() + 2))
+        pop.move(pos)
+        pop.exec()
+        if pop.selected:
+            y, m = pop.selected
+            last = calendar.monthrange(y, m)[1]
+            self.view = datetime.date(y, m, 1)
+            self.sel_date = datetime.date(y, m, min(self.sel_date.day, last))
+            self.refresh()
 
     def refresh(self):
         self.title_lbl.setText(f"{self.view.year}年{self.view.month}月")

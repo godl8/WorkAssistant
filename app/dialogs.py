@@ -174,6 +174,113 @@ class ScheduleDialog(QDialog):
             self.accept()
 
 
+class DateJumpDialog(QDialog):
+    """跳转至指定年月日（范围 1900~2100）。"""
+
+    def __init__(self, parent=None, initial=None):
+        super().__init__(parent)
+        self.setModal(True)
+        self.setMinimumWidth(360)
+        self._result = None
+        self.setWindowTitle("跳转至指定日期")
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+
+        v = QVBoxLayout(self)
+        form = QFormLayout()
+        self.date_edit = QDateEdit()
+        self.date_edit.setCalendarPopup(True)
+        self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.date_edit.setMinimumDate(QDate(1900, 1, 1))
+        self.date_edit.setMaximumDate(QDate(2100, 12, 31))
+        if initial:
+            self.date_edit.setDate(QDate(initial.year, initial.month, initial.day))
+        else:
+            self.date_edit.setDate(QDate.currentDate())
+        form.addRow("目标日期", self.date_edit)
+        v.addLayout(form)
+        tip = QLabel("可直接输入或用日历选择，范围 1900-01-01 ~ 2100-12-31")
+        tip.setObjectName("muted")
+        v.addWidget(tip)
+        btn_row = QHBoxLayout()
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setAutoDefault(True)
+        ok_btn = QPushButton("确定跳转")
+        ok_btn.setObjectName("primary")
+        ok_btn.setDefault(True)
+        ok_btn.clicked.connect(self._save)
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addStretch(1)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(ok_btn)
+        v.addLayout(btn_row)
+
+    def _save(self):
+        qd = self.date_edit.date()
+        self._result = datetime.date(qd.year(), qd.month(), qd.day())
+        self.accept()
+
+
+class YearMonthPopup(QDialog):
+    """点击年月标题：竖向月份列表，每屏约 10 行，滚轮翻页，左键选择。"""
+
+    def __init__(self, parent=None, year=2026, month=12):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.selected = None
+        self._year = year
+        self._orig = (year, month)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(10, 8, 10, 10)
+        v.setSpacing(6)
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        self.y_prev = QPushButton("◀")
+        self.y_prev.setFixedWidth(28)
+        self.year_lbl = QLabel(f"{year} 年")
+        self.year_lbl.setObjectName("appTitle")
+        self.year_lbl.setAlignment(Qt.AlignCenter)
+        self.y_next = QPushButton("▶")
+        self.y_next.setFixedWidth(28)
+        head.addWidget(self.y_prev)
+        head.addStretch(1)
+        head.addWidget(self.year_lbl)
+        head.addStretch(1)
+        head.addWidget(self.y_next)
+        v.addLayout(head)
+        self.list = QListWidget()
+        self.list.setWrapping(False)
+        self.list.setFixedHeight(10 * 26 + 8)  # 每屏约 10 行
+        v.addWidget(self.list)
+        hint = QLabel("滚轮翻页 · 左键选择月份")
+        hint.setObjectName("muted")
+        hint.setAlignment(Qt.AlignCenter)
+        v.addWidget(hint)
+        self.y_prev.clicked.connect(lambda *_: self._change_year(-1))
+        self.y_next.clicked.connect(lambda *_: self._change_year(1))
+        self.list.itemClicked.connect(self._choose)
+        self._fill()
+
+    def _change_year(self, delta):
+        self._year += delta
+        self._fill()
+
+    def _fill(self):
+        self.year_lbl.setText(f"{self._year} 年")
+        self.list.clear()
+        cur_row = -1
+        for m in range(1, 13):
+            it = QListWidgetItem(f"{self._year}年{m}月")
+            it.setData(Qt.UserRole, m)
+            self.list.addItem(it)
+            if (self._year, m) == self._orig:
+                cur_row = m - 1
+        if cur_row >= 0:
+            self.list.setCurrentRow(cur_row)
+
+    def _choose(self, item):
+        self.selected = (self._year, item.data(Qt.UserRole))
+        self.accept()
+
+
 class SpecialDialog(QDialog):
     def __init__(self, parent=None, special=None, preset_date=None):
         super().__init__(parent)
