@@ -21,7 +21,7 @@ from .dialogs import (
     confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.0.0"
+APP_VERSION = "v1.1.0"
 
 
 def resource_path(rel: str) -> str:
@@ -348,6 +348,10 @@ class CalendarPage(QWidget):
         top.addWidget(self.prev_btn)
         top.addWidget(self.title_lbl, 1)
         top.addWidget(self.next_btn)
+        self.today_btn = QPushButton("跳转今日")
+        self.today_btn.setToolTip("回到当前月份并选中今天")
+        self.today_btn.clicked.connect(lambda *_: self.goto_date(datetime.date.today()))
+        top.addWidget(self.today_btn)
         v.addLayout(top)
 
         self.grid_card = QFrame()
