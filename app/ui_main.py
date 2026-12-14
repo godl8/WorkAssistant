@@ -11,18 +11,18 @@ from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
-from . import autostart, db, excel_io, holiday, lunar_util, theme
+from . import autostart, db, excel_io, holiday, lunar_util, reminders, theme
 from lunar_python import Solar as _Solar
 from .dialogs import (
     DateJumpDialog, ScheduleDialog, SpecialDialog, SpecialsManagerDialog,
     YearMonthPopup, arrow_icon, confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.2.0"
+APP_VERSION = "v1.3.0"
 
 
 def resource_path(rel: str) -> str:
@@ -653,6 +653,48 @@ class MorePage(QWidget):
         theme_row.addWidget(self.theme_combo)
         theme_row.addStretch(1)
         f1.addLayout(theme_row)
+
+        # 提醒时间节点配置（提前天数多选 + 节点多选/自定义添加）
+        r_title = QLabel("⏰ 提醒时间节点")
+        r_title.setObjectName("sectionTitle")
+        f1.addWidget(r_title)
+        days_row = QHBoxLayout()
+        days_row.addWidget(QLabel("提前提醒"))
+        self.day_cbs = {}
+        for a in (3, 2, 1):
+            cb = QCheckBox(f"{a}天前")
+            self.day_cbs[a] = cb
+            cb.blockSignals(True)
+            cb.setChecked(a in reminders.get_days_ahead())
+            cb.blockSignals(False)
+            cb.toggled.connect(self._save_days_ahead)
+            days_row.addWidget(cb)
+        days_row.addStretch(1)
+        f1.addLayout(days_row)
+        self.nodes_lay = QVBoxLayout()
+        self.nodes_lay.setSpacing(2)
+        f1.addLayout(self.nodes_lay)
+        add_row = QHBoxLayout()
+        self.node_input = QLineEdit()
+        self.node_input.setPlaceholderText("添加时间节点：10:00 / 9点30（中英文冒号均可）")
+        self.node_input.returnPressed.connect(self._add_node)
+        add_row.addWidget(self.node_input, 1)
+        add_btn = QPushButton("添加节点")
+        add_btn.clicked.connect(self._add_node)
+        add_row.addWidget(add_btn)
+        f1.addLayout(add_row)
+        reset_row = QHBoxLayout()
+        reset_btn = QPushButton("恢复默认提醒配置")
+        reset_btn.clicked.connect(self._reset_remind)
+        reset_row.addWidget(reset_btn)
+        reset_row.addStretch(1)
+        f1.addLayout(reset_row)
+        self.remind_hint = QLabel()
+        self.remind_hint.setObjectName("muted")
+        self.remind_hint.setWordWrap(True)
+        f1.addWidget(self.remind_hint)
+        self._rebuild_nodes()
+        self._update_remind_hint()
         bv.addWidget(c1)
 
         # 节假日
@@ -755,6 +797,86 @@ class MorePage(QWidget):
     def _change_theme(self):
         db.setting_set("theme", self.theme_combo.currentData())
         theme.apply()
+
+    # ---------- 提醒时间节点配置 ----------
+
+    def _rebuild_nodes(self):
+        """按当前配置重建节点勾选行：默认 6 节点恒可见（可取消勾选），自定义节点可删除。"""
+        while self.nodes_lay.count():
+            item = self.nodes_lay.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        active = set(reminders.get_nodes())
+        self.node_cbs = {}
+        for t in sorted(set(reminders.DEFAULT_NODES) | active):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            cb = QCheckBox(t)
+            cb.blockSignals(True)
+            cb.setChecked(t in active)
+            cb.blockSignals(False)
+            cb.toggled.connect(self._save_nodes)
+            self.node_cbs[t] = cb
+            row.addWidget(cb)
+            if t not in reminders.DEFAULT_NODES:
+                del_btn = QPushButton("删除")
+                del_btn.setToolTip("彻底移除该自定义节点")
+                del_btn.clicked.connect(lambda _=False, n=t: self._del_node(n))
+                row.addWidget(del_btn)
+            row.addStretch(1)
+            holder = QWidget()
+            holder.setLayout(row)
+            self.nodes_lay.addWidget(holder)
+
+    def _save_nodes(self):
+        reminders.set_nodes([t for t, cb in self.node_cbs.items() if cb.isChecked()])
+        self._update_remind_hint()
+
+    def _add_node(self):
+        text = self.node_input.text().strip()
+        if not text:
+            return
+        norm = reminders._norm_node(text)
+        if not norm:
+            warn_msg(self, "无法识别", f"时间“{text}”看不懂，请输入如 10:00 或 9点30")
+            return
+        if norm in self.node_cbs:
+            self.node_cbs[norm].setChecked(True)  # 已存在 → 直接勾选启用
+        else:
+            reminders.set_nodes(set(reminders.get_nodes()) | {norm})
+            self._rebuild_nodes()
+        self.node_input.clear()
+        self._update_remind_hint()
+
+    def _del_node(self, node):
+        reminders.set_nodes(set(reminders.get_nodes()) - {node})
+        self._rebuild_nodes()
+        self._update_remind_hint()
+
+    def _save_days_ahead(self):
+        reminders.set_days_ahead(
+            [a for a, cb in self.day_cbs.items() if cb.isChecked()])
+        self._update_remind_hint()
+
+    def _reset_remind(self):
+        reminders.set_nodes(reminders.DEFAULT_NODES)
+        reminders.set_days_ahead(reminders.DEFAULT_DAYS_AHEAD)
+        self._rebuild_nodes()
+        for a, cb in self.day_cbs.items():
+            cb.blockSignals(True)
+            cb.setChecked(a in reminders.get_days_ahead())
+            cb.blockSignals(False)
+        self._update_remind_hint()
+
+    def _update_remind_hint(self):
+        nodes = reminders.get_nodes()
+        days = reminders.get_days_ahead()
+        d_txt = "、".join(f"提前{a}天" for a in days) if days else "不提前"
+        n_txt = "、".join(nodes) if nodes else "（未选节点，仅当天提前1小时/半小时提醒）"
+        self.remind_hint.setText(
+            f"当前配置：{d_txt}的日程，在 {n_txt} 弹窗提醒。"
+            "当天日程始终有提前1小时/半小时提醒；改动立即生效。")
 
     def _refresh_holidays(self):
         self.refresh_btn.setEnabled(False)

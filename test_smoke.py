@@ -56,6 +56,40 @@ sim_morning = datetime.datetime.combine(today, datetime.time(9, 5))
 items3 = reminders.collect_reminders(sim_morning, mid)
 assert len([i for i in items3 if i.get("title") == "测试日程B"]) >= 1, f"明天日程未提醒: {[(i['title'], i['detail']) for i in items3]}"
 
+# 2b) 自定义提醒配置：仅提前1天、节点仅 10:00 → 明天日程只在今天 10:00 提醒
+reminders.set_days_ahead([1])
+reminders.set_nodes(["10:00"])
+assert reminders.get_days_ahead() == [1] and reminders.get_nodes() == ["10:00"]
+sim_custom = datetime.datetime.combine(today, datetime.time(10, 5))
+items_c = reminders.collect_reminders(
+    sim_custom, datetime.datetime.combine(today, datetime.time(9, 5)))
+cb_list = [i for i in items_c if i.get("title") == "测试日程B"]
+assert cb_list and cb_list[0]["detail"].startswith("明天 10:00"), \
+    f"自定义节点未生效: {[(i['title'], i['detail']) for i in items_c]}"
+assert "提前1天提醒" in cb_list[0]["detail"], cb_list[0]["detail"]
+
+# 2c) 提前3天 + 多节点（含自定义 16:45，写法 4点半45 不行就用 16:45）→ 大后天日程在后天不弹
+reminders.set_days_ahead([3])
+reminders.set_nodes(["08:30", "16:45"])
+day3 = today + datetime.timedelta(days=3)
+sid_d3 = db.add_schedule(day3.isoformat(), "12:00", "测试日程D3", urgency=2)
+items_d3 = reminders.collect_reminders(
+    datetime.datetime.combine(today, datetime.time(16, 46)), mid)
+d3 = [i for i in items_d3 if i.get("title") == "测试日程D3"]
+assert d3 and d3[0]["detail"].startswith("大后天 12:00"), \
+    f"提前3天未生效: {[(i['title'], i['detail']) for i in items_d3]}"
+assert not [i for i in reminders.collect_reminders(sim_morning, mid)
+            if i.get("title") == "测试日程B"], "仅提前3天时，明天日程仍被提醒"
+
+# 2d) 清空节点与恢复默认
+reminders.set_nodes([])
+assert reminders.get_nodes() == [], "清空节点未保存"
+reminders.set_days_ahead(reminders.DEFAULT_DAYS_AHEAD)
+reminders.set_nodes(reminders.DEFAULT_NODES)
+db.delete_schedule(sid_d3)
+assert reminders.get_days_ahead() == [2, 1]
+assert reminders.get_nodes() == reminders.DEFAULT_NODES
+
 # 3) 特殊日子：阳历今天生日 → 9 点轻提醒（sim_morning 已过 9 点，必须触发）
 db.add_special("birthday", "张三", today.month, today.day, "solar", 1)
 items4 = reminders.collect_reminders(sim_morning, mid)

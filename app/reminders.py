@@ -1,40 +1,112 @@
 # -*- coding: utf-8 -*-
 """提醒引擎。
 
-规则（与需求确认稿一致）：
-- 关键时间节点：08:30 / 09:00 / 12:00 / 14:30 / 15:00 / 17:30
-- 工作日程在提前第 2 天和第 1 天：6 个关键节点全部弹窗
+规则：
+- 提前天数与关键时间节点由用户在「更多-通用设置」配置（存 settings 表），见 get_days_ahead()/get_nodes()
+- 默认：提前第 2 天和第 1 天，在 08:30 / 09:00 / 12:00 / 14:30 / 15:00 / 17:30 弹窗
 - 当天日程：事件时刻之前遇到的关键节点 + 提前 1 小时 + 提前半小时（重叠去重）
 - 事件时刻过后：当天不再有节点提醒
-- 特殊日子（生日/纪念日）：提前 1 天 9:00 + 当天 9:00 各一次
+- 特殊日子（生日/纪念日）：提前 1 天 9:00 + 当天 9:00 各一次（轻提醒，不随节点配置变化）
 - 法定节假日：只提前 1 天 9:00 提醒一次，当天不提醒
 - 弹窗必须手动确认；【今日不再提醒】静音该日程当日所有提醒
 """
 import datetime
+import json
+import re
 
 from PySide6.QtCore import QObject, QTimer
 
 from . import db, holiday
 
-KEY_NODES = [(8, 30), (9, 0), (12, 0), (14, 30), (15, 0), (17, 30)]
-WHEN_CN = {0: "今天", 1: "明天", 2: "后天"}
+DEFAULT_NODES = ["08:30", "09:00", "12:00", "14:30", "15:00", "17:30"]
+DEFAULT_DAYS_AHEAD = [2, 1]
+WHEN_CN = {0: "今天", 1: "明天", 2: "后天", 3: "大后天"}
+
+_NODE_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+
+
+def _norm_node(text: str):
+    """任意时间文本 -> 规范 'HH:MM'；非法返回 None。"""
+    from .excel_io import parse_time_text
+    try:
+        return parse_time_text(text)
+    except ValueError:
+        return None
+
+
+def get_nodes():
+    """已启用的提醒时间节点（排序去重）。
+
+    未配置过（键为空）时返回默认 6 节点；用户清空并保存过则返回空列表
+    （即只保留当天提前1小时/半小时提醒）。
+    """
+    raw = db.setting_get("remind_nodes", "")
+    if raw == "":
+        return list(DEFAULT_NODES)
+    nodes = set()
+    if raw:
+        try:
+            for x in json.loads(raw):
+                if isinstance(x, str) and _NODE_RE.match(x.strip()):
+                    nodes.add(x.strip())
+        except Exception:
+            pass
+    return sorted(nodes)
+
+
+def set_nodes(nodes):
+    cleaned = set()
+    for n in nodes or []:
+        v = _norm_node(str(n))
+        if v:
+            cleaned.add(v)
+    db.setting_set("remind_nodes", json.dumps(sorted(cleaned)))
+
+
+def get_days_ahead():
+    """提前提醒天数列表（1~3，降序）。未配置过时返回默认 [2, 1]。"""
+    raw = db.setting_get("remind_days_ahead", "")
+    if raw == "":
+        return list(DEFAULT_DAYS_AHEAD)
+    days = set()
+    if raw:
+        try:
+            for x in json.loads(raw):
+                if isinstance(x, int) and 1 <= x <= 3:
+                    days.add(x)
+        except Exception:
+            pass
+    return sorted(days, reverse=True)
+
+
+def set_days_ahead(days):
+    cleaned = sorted({int(d) for d in (days or []) if 1 <= int(d) <= 3}, reverse=True)
+    db.setting_set("remind_days_ahead", json.dumps(cleaned))
 
 
 def _dt(d, h, m):
     return datetime.datetime.combine(d, datetime.time(h, m))
 
 
+def _node_dt(node: str, day) -> datetime.datetime:
+    h, m = int(node[:2]), int(node[3:5])
+    return _dt(day, h, m)
+
+
 def collect_reminders(now: datetime.datetime, since: datetime.datetime):
     """收集 (since, now] 触发且未确认/未静音的提醒列表。"""
     today = now.date()
-    tomorrow = today + datetime.timedelta(days=1)
-    day_after = tomorrow + datetime.timedelta(days=1)
+    days_ahead = get_days_ahead()
+    nodes = get_nodes()
     items = []
 
     # ---------------- 工作日程 ----------------
     for s in db.all_schedules():
         base = datetime.date.fromisoformat(s["date"])
-        for occ, ahead in ((today, 0), (tomorrow, 1), (day_after, 2)):
+        occs = [(today, 0)] + [
+            (today + datetime.timedelta(days=a), a) for a in days_ahead
+        ]
+        for occ, ahead in occs:
             if not db.occurs_on(base, s["repeat_type"], occ):
                 continue
             occ_s = occ.isoformat()
@@ -42,8 +114,8 @@ def collect_reminders(now: datetime.datetime, since: datetime.datetime):
             event = _dt(occ, hh, mm)
             fire_times = set()
             if ahead == 0:
-                for h, m in KEY_NODES:
-                    nt = _dt(today, h, m)
+                for t in nodes:
+                    nt = _node_dt(t, today)
                     if nt < event:
                         fire_times.add(nt)
                 for mins in (60, 30):
@@ -51,7 +123,7 @@ def collect_reminders(now: datetime.datetime, since: datetime.datetime):
                     if r.date() == today and r < event:
                         fire_times.add(r)
             else:
-                fire_times = {_dt(today, h, m) for h, m in KEY_NODES}
+                fire_times = {_node_dt(t, today) for t in nodes}
             for ft in sorted(fire_times):
                 if not (since < ft <= now):
                     continue
@@ -67,10 +139,11 @@ def collect_reminders(now: datetime.datetime, since: datetime.datetime):
                     "key": key, "kind": "work", "urgency": s["urgency"],
                     "sid": s["id"], "occ": occ_s,
                     "title": s["content"],
-                    "detail": f"{WHEN_CN[ahead]} {s['time']}{tag}",
+                    "detail": f"{WHEN_CN.get(ahead, f'{ahead}天后')} {s['time']}{tag}",
                 })
 
-    # ---------------- 特殊日子 & 节假日（9:00 轻提醒） ----------------
+    # ---------------- 特殊日子 & 节假日（9:00 轻提醒，不随节点配置变化） ----------------
+    tomorrow = today + datetime.timedelta(days=1)
     nine = _dt(today, 9, 0)
     if since < nine <= now:
         for occ, ahead in ((today, 0), (tomorrow, 1)):
