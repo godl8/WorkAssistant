@@ -22,7 +22,7 @@ from .dialogs import (
     YearMonthPopup, arrow_icon, confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.4.0"
+APP_VERSION = "v1.5.0-preview"
 
 
 def resource_path(rel: str) -> str:
@@ -410,16 +410,22 @@ class CalendarPage(QWidget):
         self.grid = QGridLayout()
         self.grid.setSpacing(3)
         self.grid_outer.addLayout(self.grid)
-        v.addWidget(self.grid_card)
+        self.grid_outer.addStretch(1)  # 网格顶对齐，避免多余高度被星期表头行吃掉
 
+        # 【预览】左右布局：左 = 黄历 + 当日日程（点日期即刷新，无需下滚），右 = 日历网格
         self.detail = QScrollArea()
         self.detail.setWidgetResizable(True)
+        self.detail.setMinimumWidth(300)
         self.detail_body = QWidget()
         self.detail_layout = QVBoxLayout(self.detail_body)
         self.detail_layout.setContentsMargins(0, 0, 0, 0)
         self.detail_layout.setSpacing(6)
         self.detail.setWidget(self.detail_body)
-        v.addWidget(self.detail, 1)
+        self.cols = QHBoxLayout()
+        self.cols.setSpacing(8)
+        self.cols.addWidget(self.detail, 1)
+        self.cols.addWidget(self.grid_card, 0)
+        v.addLayout(self.cols, 1)
 
         self.prev_btn.clicked.connect(lambda: self._nav(-1))
         self.next_btn.clicked.connect(lambda: self._nav(1))
@@ -990,12 +996,18 @@ class MorePage(QWidget):
 
 
 # ------------------------------------------------------------------ 面板与贴边窄条
+PANEL_W = 508           # 常规页面宽度
+PANEL_W_CALENDAR = 860  # 日历页：左黄历/日程 + 右日历网格 并排显示
+PANEL_H = 660
+CALENDAR_PAGE_INDEX = 3
+
+
 class MainPanel(QWidget):
     def __init__(self, shell):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.shell = shell
         self.pinned = False
-        self.setFixedSize(508, 660)
+        self.setFixedSize(PANEL_W, PANEL_H)
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 12, 12, 12)
         v.setSpacing(8)
@@ -1024,6 +1036,14 @@ class MainPanel(QWidget):
         v.addWidget(self.stack, 1)
 
     def show_page(self, idx):
+        # 日历页加宽面板（左黄历/日程 + 右日历并排），其他页面恢复常规宽度
+        w = PANEL_W_CALENDAR if idx == CALENDAR_PAGE_INDEX else PANEL_W
+        if self.width() != w:
+            self.setFixedSize(w, PANEL_H)
+            try:
+                self.shell._position_panel()
+            except Exception:
+                pass
         self.stack.setCurrentIndex(idx)
         try:
             self.pages[idx].refresh()

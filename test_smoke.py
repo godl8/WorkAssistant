@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """冒烟测试：offscreen 下验证数据层/提醒引擎/农历黄历/节假日/UI 装配。"""
 import os
+import shutil
 import sys
 import tempfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["WORKASSISTANT_DATA_DIR"] = os.path.join(tempfile.gettempdir(), "wa_smoke_test")
+shutil.rmtree(os.environ["WORKASSISTANT_DATA_DIR"], ignore_errors=True)  # 每轮干净库，避免残留数据干扰
 os.environ["QT_LOGGING_RULES"] = "*.debug=false"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -319,6 +321,15 @@ assert crow is not None and crow.findChild(QCheckBox) is not None, \
     "日历详情页昨日日程缺少完成勾选框"
 cal.goto_date(datetime.date.today())
 print("[OK] 本周/本月任意日期勾选完成 + 计数汇总 回归通过")
+
+# ---- 预览回归：日历左右布局（左黄历/日程，右日历）+ 面板宽度自适应 ----
+shell.panel.show_page(3)
+assert shell.panel.width() == 860, f"日历页未加宽: {shell.panel.width()}"
+assert cal.cols.indexOf(cal.detail) < cal.cols.indexOf(cal.grid_card), \
+    "黄历/日程详情不在日历左侧"
+shell.panel.show_page(0)
+assert shell.panel.width() == 508, f"切回今日页未恢复宽度: {shell.panel.width()}"
+print("[OK] 日历左右布局预览 回归通过")
 
 QTimer.singleShot(2000, app.quit)
 app.exec()
