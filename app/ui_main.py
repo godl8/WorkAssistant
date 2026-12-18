@@ -22,7 +22,7 @@ from .dialogs import (
     YearMonthPopup, arrow_icon, confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.3.0"
+APP_VERSION = "v1.4.0"
 
 
 def resource_path(rel: str) -> str:
@@ -58,10 +58,11 @@ def _strike_label(label: QLabel, done: bool):
 class ScheduleRow(QFrame):
     REPEAT_TAG = {"daily": "每天", "weekly": "每周", "monthly": "每月", "yearly": "每年"}
 
-    def __init__(self, sched: dict, show_done=False, shell=None, parent=None):
+    def __init__(self, sched: dict, show_done=False, shell=None, parent=None, on_done=None):
         super().__init__(parent)
         self.sched = sched
         self.shell = shell
+        self.on_done = on_done
         self.setObjectName("card")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
@@ -97,6 +98,8 @@ class ScheduleRow(QFrame):
         for lbl in self.findChildren(QLabel):
             if lbl.text() == self.sched["content"]:
                 _strike_label(lbl, checked)
+        if self.on_done:
+            self.on_done()
 
 
 # ------------------------------------------------------------------ 页面
@@ -191,11 +194,13 @@ class TodayPage(QWidget):
 
 
 class _RangePage(QWidget):
-    """本周/本月共用：按日期分组的列表。"""
+    """本周/本月共用：按日期分组的列表（所有日期均可勾选完成，含已完成/未完成汇总）。"""
 
     def __init__(self, shell):
         super().__init__()
         self.shell = shell
+        self._summary_base = ""
+        self._items = []
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         self.summary_lbl = QLabel()
@@ -209,6 +214,21 @@ class _RangePage(QWidget):
         self.body_layout.setSpacing(8)
         scroll.setWidget(self.body)
         v.addWidget(scroll, 1)
+
+    def _set_summary(self, base_text: str, items):
+        """记录本页展示的全部日程（含 done 状态）并刷新汇总行。"""
+        self._summary_base = base_text
+        self._items = list(items)
+        self._refresh_summary()
+
+    def _refresh_summary(self):
+        total = len(self._items)
+        done_n = sum(1 for it in self._items if it.get("done"))
+        text = f"{self._summary_base} · 已完成 {done_n} 项 / 未完成 {total - done_n} 项"
+        self.summary_lbl.setText(text)
+
+    def _after_done(self):
+        self._refresh_summary()
 
     def _section(self, d: datetime.date, scheds, specials, hinfo):
         d_s = d.isoformat()
@@ -234,7 +254,9 @@ class _RangePage(QWidget):
             head.addWidget(h)
         bv.addLayout(head)
         for s in scheds:
-            bv.addWidget(ScheduleRow(s, show_done=is_today, shell=self.shell))
+            # 本周/本月任意日期的日程都可勾选“完成”（补记过去几天完成情况）
+            bv.addWidget(ScheduleRow(s, show_done=True, shell=self.shell,
+                                     on_done=self._after_done))
         for sp in specials:
             icon = "🎂" if sp["type"] == "birthday" else "❤️"
             sl = QLabel(f"{icon} {sp['name']}（{('农历' if sp['cal_type']=='lunar' else '阳历')}{sp['month']}月{sp['day']}日）")
@@ -248,19 +270,20 @@ class WeekPage(_RangePage):
         _clear_layout(self.body_layout)
         today = datetime.date.today()
         monday = today - datetime.timedelta(days=today.weekday())
-        total = 0
+        items = []
         for i in range(7):
             d = monday + datetime.timedelta(days=i)
             d_s = d.isoformat()
             scheds = db.schedules_on(d_s)
             specials = db.specials_on(d_s)
             hinfo = holiday.holiday_info(d_s)
-            total += len(scheds)
+            items.extend(scheds)
             if scheds or specials or hinfo:
                 self.body_layout.addWidget(self._section(d, scheds, specials, hinfo))
-        self.summary_lbl.setText(f"🗓 本周（{monday.month}月{monday.day}日 ~ "
-                                 f"{(monday + datetime.timedelta(days=6)).month}月"
-                                 f"{(monday + datetime.timedelta(days=6)).day}日）· 共 {total} 项日程")
+        self._set_summary(
+            f"🗓 本周（{monday.month}月{monday.day}日 ~ "
+            f"{(monday + datetime.timedelta(days=6)).month}月"
+            f"{(monday + datetime.timedelta(days=6)).day}日）", items)
 
 
 class MonthPage(_RangePage):
@@ -269,19 +292,19 @@ class MonthPage(_RangePage):
         today = datetime.date.today()
         start = today.replace(day=1)
         nxt = (start + datetime.timedelta(days=32)).replace(day=1)
-        total, shown = 0, 0
+        items, shown = [], 0
         d = start
         while d < nxt:
             d_s = d.isoformat()
             scheds = db.schedules_on(d_s)
             specials = db.specials_on(d_s)
-            total += len(scheds)
+            items.extend(scheds)
             if scheds or specials:
                 self.body_layout.addWidget(
                     self._section(d, scheds, specials, holiday.holiday_info(d_s)))
                 shown += 1
             d += datetime.timedelta(days=1)
-        self.summary_lbl.setText(f"🗓 本月（{start.year}年{start.month}月）· 共 {total} 项日程")
+        self._set_summary(f"🗓 本月（{start.year}年{start.month}月）", items)
         if shown == 0:
             empty = QLabel("本月暂无日程")
             empty.setObjectName("muted")
@@ -578,7 +601,7 @@ class CalendarPage(QWidget):
             e.setObjectName("muted")
             self.detail_layout.addWidget(e)
         for s in scheds:
-            self.detail_layout.addWidget(ScheduleRow(s, show_done=(d == datetime.date.today()), shell=self.shell))
+            self.detail_layout.addWidget(ScheduleRow(s, show_done=True, shell=self.shell))
 
         s2 = QLabel("🎉 特殊日子")
         s2.setObjectName("sectionTitle")

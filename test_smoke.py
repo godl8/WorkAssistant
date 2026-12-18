@@ -264,6 +264,62 @@ cal.goto_date(datetime.date(2000, 1, 15))   # 跳到 2000 年（节假日数据�
 cal.goto_date(datetime.date.today())
 print("[OK] 跳转至/年月列表 回归通过")
 
+# ---- 回归：本周/本月/日历详情任意日期可勾选"完成" + 已完成/未完成计数联动 ----
+import re as _re
+
+from PySide6.QtWidgets import QCheckBox
+from app.ui_main import ScheduleRow
+
+
+def _find_row(container, content):
+    for r in container.findChildren(ScheduleRow):
+        if r.sched.get("content") == content:
+            return r
+    return None
+
+
+def _counts(text):
+    m = _re.search(r"已完成 (\d+) 项 / 未完成 (\d+) 项", text)
+    assert m, f"汇总行缺少已完成/未完成计数: {text}"
+    return int(m.group(1)), int(m.group(2))
+
+
+yday = datetime.date.today() - datetime.timedelta(days=1)  # 12-18 周五 → 昨日周四同周同月
+sid_y = db.add_schedule(yday.isoformat(), "10:00", "昨日待补勾日程", urgency=2)
+
+week_page = shell.panel.pages[1]
+shell.panel.show_page(1)
+wrow = _find_row(week_page.body, "昨日待补勾日程")
+assert wrow is not None, "本周页未找到昨日日程"
+wcb = wrow.findChild(QCheckBox)
+assert wcb is not None, "本周页昨日日程没有完成勾选框（修复前只有今天有）"
+done0, undo0 = _counts(week_page.summary_lbl.text())
+wcb.setChecked(True)
+assert db.is_done(sid_y, yday.isoformat()), "本周页勾选完成未写入数据库"
+done1, undo1 = _counts(week_page.summary_lbl.text())
+assert (done1, undo1) == (done0 + 1, undo0 - 1), \
+    f"本周汇总计数未联动: {(done0, undo0)} -> {(done1, undo1)}"
+
+month_page = shell.panel.pages[2]
+shell.panel.show_page(2)
+mrow = _find_row(month_page.body, "昨日待补勾日程")
+assert mrow is not None and mrow.findChild(QCheckBox) is not None, \
+    "本月页昨日日程没有完成勾选框"
+assert mrow.sched.get("done") is True, "本月页未反映已勾选状态"
+mdone0, muns0 = _counts(month_page.summary_lbl.text())
+mrow.findChild(QCheckBox).setChecked(False)
+assert not db.is_done(sid_y, yday.isoformat()), "本月页取消勾选未生效"
+mdone1, muns1 = _counts(month_page.summary_lbl.text())
+assert (mdone1, muns1) == (mdone0 - 1, muns0 + 1), \
+    f"本月汇总计数未联动: {(mdone0, muns0)} -> {(mdone1, muns1)}"
+
+cal.goto_date(yday)
+crow = _find_row(cal, "昨日待补勾日程")
+assert crow is not None and crow.findChild(QCheckBox) is not None, \
+    "日历详情页昨日日程缺少完成勾选框"
+cal.goto_date(datetime.date.today())
+print("[OK] 本周/本月任意日期勾选完成 + 计数汇总 回归通过")
+
 QTimer.singleShot(2000, app.quit)
 app.exec()
 print("[OK] UI 冒烟测试通过")
