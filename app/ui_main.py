@@ -22,7 +22,7 @@ from .dialogs import (
     YearMonthPopup, arrow_icon, confirm_msg, info_msg, warn_msg,
 )
 
-APP_VERSION = "v1.5.0-preview"
+APP_VERSION = "v1.5.0"
 
 
 def resource_path(rel: str) -> str:
